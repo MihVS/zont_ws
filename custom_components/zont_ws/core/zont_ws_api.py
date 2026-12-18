@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import json
 
 import aiohttp
 
@@ -63,11 +64,12 @@ class ZontWsApi:
                 timeout=WS_TIMEOUT_REQUEST,
             )
 
-            await self._ws.send_json(
-                {
-                    WS_KEY_USER: self._login,
-                    WS_KEY_PASS: self._password,
-                }
+            await self._ws.send_str(
+                json.dumps(
+                    {WS_KEY_USER: self._login, WS_KEY_PASS: self._password},
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                )                
             )
 
             msg = await self._ws.receive(timeout=5)
