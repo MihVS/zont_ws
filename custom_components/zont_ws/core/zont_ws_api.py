@@ -6,6 +6,7 @@ import aiohttp
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from .exceptions import ZontAuthError, ZontWsError, ZontUrlError, ZontInitError
+from .zont_protocol import RESP_NO_DATA, split_scmd_response
 from ..const import (
     WS_TIMEOUT_REQUEST, HEARTBEAT, WS_KEY_USER, WS_KEY_AUTH, WS_KEY_IDS,
     WS_KEY_REQUEST_IDS, WS_KEY_ID, WS_KEY_REQUEST_STATE, WS_KEY_CMD,
@@ -186,13 +187,20 @@ class ZontWsApi:
             if WS_KEY_FAILED in control_data:
                 continue
             if WS_KEY_ID in control_data:
-                data.update({control_data[WS_KEY_ID]: control_data})
+                obj_id = control_data[WS_KEY_ID]
+                current = data.get(obj_id)
+                if isinstance(current, dict):
+                    data[obj_id] = {**current, **control_data}
+                else:
+                    data[obj_id] = control_data
                 _LOGGER.debug(f'Init data updated by '
-                              f'"{control_data[WS_KEY_ID]}: {control_data}"')
+                              f'"{obj_id}: {control_data}"')
             if WS_KEY_SERVICE_CMD_RESPONSE in control_data:
-                key, value = control_data[
-                    WS_KEY_SERVICE_CMD_RESPONSE].split(':', maxsplit=1)
-                data[WS_KEY_SERVICE_CMD_RESPONSE].update({key: value})
+                key, value = split_scmd_response(
+                    control_data[WS_KEY_SERVICE_CMD_RESPONSE]
+                )
+                if key is not None and value != RESP_NO_DATA:
+                    data[WS_KEY_SERVICE_CMD_RESPONSE].update({key: value})
             else:
                 data.update(control_data)
                 _LOGGER.debug(f'Init data updated by {control_data}')
@@ -206,6 +214,13 @@ class ZontWsApi:
         """Request object state."""
         _LOGGER.debug(f'Host: {self._host}. Get state for id: {obj_id}')
         await self.send_message({WS_KEY_ID: obj_id, WS_KEY_REQUEST_STATE: 0,})
+
+    async def get_internal_state(self, obj_id: int):
+        """Request internal object state (#Y<id>?)."""
+        _LOGGER.debug(
+            f'Host: {self._host}. Get internal state for id: {obj_id}'
+        )
+        await self.send_system_command(f'#Y{obj_id}')
 
     async def send_command(self, obj_id: int, command: int):
         """Send command to object."""

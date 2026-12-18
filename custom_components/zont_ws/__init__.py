@@ -17,6 +17,7 @@ from .const import (
 )
 from .core.exceptions import ZontInitError, ZontWsError
 from .core.zont_data import ZontDeviceInfo
+from .core.zont_protocol import split_scmd_response
 from .core.zont_ws_api import ZontWsApi
 
 _LOGGER = logging.getLogger(__name__)
@@ -114,6 +115,7 @@ class ZontCoordinator(DataUpdateCoordinator):
         self.zont_ws_api: ZontWsApi = zont_ws_api
         self.zont_info: ZontDeviceInfo = ZontDeviceInfo()
         self.ids_for_update = []
+        self.internal_ids_for_update = []
         self.sys_for_update = []
         self.data = {WS_KEY_SERVICE_CMD_RESPONSE: {},}
 
@@ -123,10 +125,22 @@ class ZontCoordinator(DataUpdateCoordinator):
         if WS_KEY_CMD_RESPONSE in message:
             return
         if WS_KEY_ID in message:
-            self.data.update({message[WS_KEY_ID]: message})
+            obj_id = message[WS_KEY_ID]
+            current = self.data.get(obj_id)
+            if isinstance(current, dict):
+                self.data[obj_id] = {**current, **message}
+            else:
+                self.data[obj_id] = message
         elif WS_KEY_SERVICE_CMD_RESPONSE in message:
-            key, value = message[
-                WS_KEY_SERVICE_CMD_RESPONSE].split(':', maxsplit=1)
+            key, value = split_scmd_response(
+                message[WS_KEY_SERVICE_CMD_RESPONSE]
+            )
+            if key is None:
+                _LOGGER.debug(
+                    f'Не удалось разобрать scmdres: '
+                    f'{message[WS_KEY_SERVICE_CMD_RESPONSE]!r}'
+                )
+                return
             if value == RESP_NO_DATA:
                 return
             self.data[WS_KEY_SERVICE_CMD_RESPONSE].update({key: value})
@@ -196,6 +210,8 @@ class ZontCoordinator(DataUpdateCoordinator):
         try:
             for control_id in self.ids_for_update:
                 await self.zont_ws_api.get_state(control_id)
+            for control_id in self.internal_ids_for_update:
+                await self.zont_ws_api.get_internal_state(control_id)
             for sys_command in self.sys_for_update:
                 await self.zont_ws_api.send_system_command(sys_command)
             _LOGGER.info(f'Finish polling the controller.')
