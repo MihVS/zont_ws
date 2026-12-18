@@ -7,6 +7,11 @@ SCMD_DELIMITER_DOLLAR = '$'
 INTERNAL_STATE_PREFIX = '#Y'
 RESP_NO_DATA = '!'
 INVALID_RAW_VALUE = 0xFFFF
+BOILER_ADAPTER_TYPE = 6
+
+WS_KEY_FAILED = 'failed'
+WS_KEY_ID = 'id'
+WS_KEY_SERVICE_CMD_RESPONSE = 'scmdres'
 
 # Биты регистра status (y[0]) адаптера цифровой шины (type=6)
 BOILER_STATUS_NO_ADAPTER_LINK = 0x01
@@ -79,6 +84,36 @@ class BoilerInternalState:
         if status is None:
             return None
         return bool(status & OPENTHERM_STATUS_FLAME_BIT)
+
+
+def apply_init_message(data: dict, control_data: dict) -> int | None:
+    """Обновляет данные инициализации ZONT одним сообщением.
+
+    Возвращает ID объекта, если сообщение содержало состояние объекта.
+    """
+    if not isinstance(control_data, dict):
+        return None
+    if WS_KEY_FAILED in control_data:
+        return None
+    obj_id: int | None = None
+    if WS_KEY_ID in control_data:
+        obj_id = control_data[WS_KEY_ID]
+        current = data.get(obj_id)
+        if isinstance(current, dict):
+            data[obj_id] = {**current, **control_data}
+        else:
+            data[obj_id] = control_data
+    if WS_KEY_SERVICE_CMD_RESPONSE in control_data:
+        key, value = split_scmd_response(
+            control_data[WS_KEY_SERVICE_CMD_RESPONSE]
+        )
+        if key is not None and value != RESP_NO_DATA:
+            data.setdefault(WS_KEY_SERVICE_CMD_RESPONSE, {}).update(
+                {key: value}
+            )
+    elif WS_KEY_ID not in control_data:
+        data.update(control_data)
+    return obj_id
 
 
 def _parse_int(token: str) -> int | None:

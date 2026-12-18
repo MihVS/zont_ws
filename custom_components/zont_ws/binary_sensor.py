@@ -102,7 +102,11 @@ async def async_setup_entry(
     if binary_sensors:
         async_add_entities(binary_sensors)
         _LOGGER.debug(f'Added binary sensors: {binary_sensors}')
+    scmd_data = coordinator.data.get(WS_KEY_SERVICE_CMD_RESPONSE, {})
     for control_id in coordinator.internal_ids_for_update:
+        key = f'{INTERNAL_STATE_PREFIX}{control_id}'
+        if key in scmd_data:
+            continue
         try:
             await coordinator.zont_ws_api.get_internal_state(control_id)
         except ZontWsError as err:
