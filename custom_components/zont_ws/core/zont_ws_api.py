@@ -33,7 +33,7 @@ class ZontWsApi:
         self._host = self.get_ip(url)
         self._login = login
         self._password = password
-        self._session = async_get_clientsession(hass)
+        self._session = async_get_clientsession(hass, verify_ssl=False)
         self._ws: aiohttp.ClientWebSocketResponse | None = None
         self._lock = asyncio.Lock()
         self.is_connected = False
@@ -60,8 +60,7 @@ class ZontWsApi:
 
         try:
             self._ws = await self._session.ws_connect(
-                url= self.url,
-                ssl=False,
+                url=self.url,
                 heartbeat=HEARTBEAT,
                 timeout=WS_TIMEOUT_REQUEST,
             )
