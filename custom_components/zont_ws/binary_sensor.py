@@ -15,7 +15,11 @@ from .const import (
     ZontWebElmType, WS_KEY_ID, WS_KEY_NAME, WS_KEY_STATE, ZontAnalogType,
     WS_KEY_TRIGGERED, ZONT_BINARY_SENSORS, WS_KEY_AVAILABLE, WS_KEY_FAILURE,
     ZONT_BINARY_SENSORS_RDIO, RadioType, WS_KEY_SERVICE_CMD_RESPONSE,
-    ZontSysCommand
+    ZontSysCommand, WS_KEY_MODUL_BOILER
+)
+from .core.exceptions import ZontWsError
+from .core.zont_protocol import (
+    INTERNAL_STATE_PREFIX, BoilerInternalState, parse_boiler_internal_state
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -61,6 +65,13 @@ async def async_setup_entry(
                     coordinator, control_state, unique_id,
                     prefix='(Авария)')
                 )
+            case ZontType.CSH_ADAPTER:
+                coordinator.internal_ids_for_update.append(control_id)
+                unique_id = f'{entry_id}{control_id}-flame'
+                binary_sensors.append(ZontBinarySensorFlame(
+                    coordinator, control_state, unique_id,
+                    prefix='(горелка)')
+                )
             case ZontType.WEB_ELEMENT:
                 type_web_elm = control_state.get(WS_KEY_STYPE)
                 if type_web_elm == ZontWebElmType.BINARY:
@@ -91,6 +102,18 @@ async def async_setup_entry(
     if binary_sensors:
         async_add_entities(binary_sensors)
         _LOGGER.debug(f'Added binary sensors: {binary_sensors}')
+    scmd_data = coordinator.data.get(WS_KEY_SERVICE_CMD_RESPONSE, {})
+    for control_id in coordinator.internal_ids_for_update:
+        key = f'{INTERNAL_STATE_PREFIX}{control_id}'
+        if key in scmd_data:
+            continue
+        try:
+            await coordinator.zont_ws_api.get_internal_state(control_id)
+        except ZontWsError as err:
+            _LOGGER.warning(
+                f'Не удалось запросить внутреннее состояние '
+                f'для id={control_id}: {err}'
+            )
 
 def check_lan(date: str):
     if date:
@@ -121,6 +144,64 @@ class ZontBinarySensorBase(CoordinatorEntity, BinarySensorEntity):
         if not self._coord.zont_ws_api.is_connected:
             return False
         return True
+
+
+class ZontBinarySensorFlame(ZontBinarySensorBase):
+    """Признак работы горелки котла по внутреннему состоянию адаптера."""
+
+    def __init__(self,
+                 coordinator: ZontCoordinator,
+                 control_state: dict,
+                 unique_id: str,
+                 prefix: str = '') -> None:
+        super().__init__(coordinator)
+        self._control_id = control_state.get(WS_KEY_ID)
+        self._name = f'{control_state.get(WS_KEY_NAME)}{prefix}'
+        self._unique_id = unique_id
+        self._attr_device_info = coordinator.get_devices_info()
+        self._attr_device_class = BinarySensorDeviceClass.HEAT
+
+    @cached_property
+    def name(self) -> str:
+        return self._name
+
+    @cached_property
+    def unique_id(self) -> str:
+        return self._unique_id
+
+    @property
+    def _internal_state(self) -> BoilerInternalState | None:
+        scmd_data = self._coord.data.get(WS_KEY_SERVICE_CMD_RESPONSE, {})
+        raw = scmd_data.get(
+            f'{INTERNAL_STATE_PREFIX}{self._control_id}'
+        )
+        if not isinstance(raw, str):
+            return None
+        return parse_boiler_internal_state(raw)
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return True if the boiler flame is on."""
+        state = self._internal_state
+        return state.is_flame if state is not None else None
+
+    @property
+    def extra_state_attributes(self):
+        state = self._internal_state
+        if state is None:
+            return {}
+        control_state = self._coord.data.get(self._control_id, {})
+        return {
+            'adapter_status': state.status,
+            'parameters_mask': state.parameters_mask,
+            'opentherm_status': state.opentherm_status,
+            'modulation': control_state.get(WS_KEY_MODUL_BOILER),
+        }
+
+    def __repr__(self) -> str:
+        if not self.hass:
+            return f"<Binary sensor entity {self.name}>"
+        return super().__repr__()
 
 
 class ZontBinarySensor(ZontBinarySensorBase):

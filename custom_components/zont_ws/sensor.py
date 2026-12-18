@@ -346,6 +346,8 @@ class ZontSensorState(ZontSensor):
                 return 'on'
             case 2:
                 return 'error'
+            case _:
+                return None
 
 
 class ZontSensorErrorCode(ZontSensor):
